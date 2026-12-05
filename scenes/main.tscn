@@ -1,0 +1,67 @@
+[gd_scene load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/fx/night_sky.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/world/floor_layer.gd" id="3"]
+[ext_resource type="Script" path="res://scripts/fx/dash_trail.gd" id="4"]
+[ext_resource type="Script" path="res://scripts/world/mirror.gd" id="5"]
+[ext_resource type="Script" path="res://scripts/actors/dawn.gd" id="6"]
+[ext_resource type="Script" path="res://scripts/actors/echo.gd" id="7"]
+[ext_resource type="Script" path="res://scripts/actors/rose.gd" id="8"]
+[ext_resource type="Script" path="res://scripts/fx/fx_layer.gd" id="9"]
+[ext_resource type="Script" path="res://scripts/fx/lighting.gd" id="10"]
+[ext_resource type="Script" path="res://scripts/fx/screen_overlay.gd" id="11"]
+[ext_resource type="Script" path="res://scripts/fx/sfx.gd" id="12"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Sky" type="CanvasLayer" parent="."]
+layer = -1
+
+[node name="NightSky" type="Node2D" parent="Sky"]
+script = ExtResource("2")
+
+[node name="World" type="Node2D" parent="."]
+
+[node name="Floor" type="Node2D" parent="World"]
+z_index = -2
+script = ExtResource("3")
+
+[node name="DashTrail" type="Node2D" parent="World"]
+z_index = -1
+script = ExtResource("4")
+
+[node name="YSort" type="Node2D" parent="World"]
+y_sort_enabled = true
+
+[node name="Mirror" type="Node2D" parent="World/YSort"]
+script = ExtResource("5")
+
+[node name="Dawn" type="Node2D" parent="World/YSort"]
+script = ExtResource("6")
+
+[node name="Echo" type="Node2D" parent="World/YSort"]
+script = ExtResource("7")
+
+[node name="Rose" type="Node2D" parent="World/YSort"]
+script = ExtResource("8")
+
+[node name="FX" type="Node2D" parent="World"]
+z_index = 1
+script = ExtResource("9")
+
+[node name="Lighting" type="Node2D" parent="World"]
+z_index = 2
+script = ExtResource("10")
+
+[node name="Camera" type="Camera2D" parent="."]
+
+[node name="Overlay" type="CanvasLayer" parent="."]
+layer = 1
+
+[node name="ScreenOverlay" type="Node2D" parent="Overlay"]
+script = ExtResource("11")
+
+[node name="Sfx" type="AudioStreamPlayer" parent="."]
+script = ExtResource("12")
