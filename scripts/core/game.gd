@@ -22,6 +22,7 @@ static var spawn_at := "start"
 static var runs := 0       # runs empezadas
 static var deaths := 0
 static var clears := 0
+static var stats := {}     # contadores de depuración (ataques usados, etc.)
 
 # --- run ---
 static var in_run := false
@@ -30,6 +31,44 @@ static var banner := ""    # texto grande de pantalla (p. ej. la ola)
 static var banner_t := 0.0
 ## Contenedor (invisible) de los cuerpos físicos de la run, en coordenadas de mundo.
 static var physics_root: Node2D
+
+# --- meta-progresión (sobrevive entre runs; todavía no se guarda a disco) ---
+## Vida base de Dawn. La meta-progresión (mejoras del poncho) la subirá.
+static var base_max_hp := 75
+static var meta_currency := 0
+
+# --- estado de UNA run (se reinicia al cruzar el espejo desde la casa) ---
+## Cuartos de la run, en orden. Al limpiar uno que no es el último aparecen dos puertas.
+const ROOMS := ["1-1", "1-2", "1-3"]
+static var run_room := 0
+static var run_max_hp := 75
+static var run_hp := 75
+static var run_currency := 0
+## Multiplicadores de la run (los buffs los modifican).
+static var run_mods := {"damage": 1.0, "speed": 1.0}
+static var run_rewards: Array[String] = []
+static var biome := 0
+## Arma equipada (copia propia por run: los reworks la modifican sin tocar la base).
+static var weapon: Weapon = Weapon.teddy()
+
+
+static func start_run() -> void:
+	run_room = 0
+	run_max_hp = base_max_hp
+	run_hp = run_max_hp
+	run_currency = 0
+	run_mods = {"damage": 1.0, "speed": 1.0}
+	run_rewards.clear()
+	biome = 0
+	weapon = Weapon.teddy()
+
+
+static func room_name() -> String:
+	return ROOMS[mini(run_room, ROOMS.size() - 1)]
+
+
+static func last_room() -> bool:
+	return run_room >= ROOMS.size() - 1
 
 
 static func reset() -> void:
@@ -97,6 +136,12 @@ static func register_input() -> void:
 		var mb := InputEventMouseButton.new()
 		mb.button_index = MOUSE_BUTTON_LEFT
 		InputMap.action_add_event("attack", mb)
+	if not InputMap.has_action("heavy"):
+		InputMap.add_action("heavy")
+		var mb := InputEventMouseButton.new()
+		mb.button_index = MOUSE_BUTTON_RIGHT
+		InputMap.action_add_event("heavy", mb)
+	_action("special", [KEY_Q])
 
 
 static func _action(name: String, keys: Array) -> void:

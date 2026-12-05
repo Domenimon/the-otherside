@@ -83,6 +83,7 @@ func _physics_process(dt: float) -> void:
 		mirror_armed = false
 		Game.mirror_flash = 1.0
 		Game.runs += 1
+		Game.start_run()
 		sfx.flash()
 		Game.transition(Game.RUN_SCENE, Pal.WHITE)
 

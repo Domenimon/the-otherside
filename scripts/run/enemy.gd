@@ -17,7 +17,8 @@ const DIE_T := 0.35
 var kind := "chaser"
 var wpos := Vector2.ZERO
 var vel := Vector2.ZERO
-var hp := 3
+var hp := 30.0
+var max_hp := 30.0
 var radius := 9.0
 var body: CharacterBody2D
 
@@ -38,12 +39,13 @@ var charge_dir := Vector2.ZERO
 func setup(k: String, at: Vector2) -> void:
 	kind = k
 	wpos = at
+	# vida y daño en la escala de Dawn (75 HP). Valores de tuning, no canon.
 	if kind == "charger":
-		hp = 2
-		radius = 10.0
+		hp = 20.0
 	else:
-		hp = 3
-		radius = 10.0
+		hp = 30.0
+	max_hp = hp
+	radius = 10.0
 	spin = randf() * TAU
 	position = Iso.proj(wpos.x, wpos.y)
 
@@ -104,17 +106,9 @@ func _physics_process(dt: float) -> void:
 	else:
 		_charger(dt, dir, dist)
 
-	# golpe del teddy: un golpe por swing, dentro del arco de 120°
-	if d.attack_t > 0.0 and d.swing_id != last_swing:
-		var from_dawn: Vector2 = wpos - d.wpos
-		if from_dawn.length() < 30.0 + radius \
-				and absf(angle_difference(d.attack_dir, from_dawn.angle())) < PI / 3.0 + 0.35:
-			last_swing = d.swing_id
-			_take_hit(from_dawn.normalized())
-
-	# daño por contacto
+	# daño por contacto: la embestida pega más fuerte
 	if dist < radius + 7.0 and state != "recover":
-		d.hurt(wpos)
+		d.hurt(wpos, contact_damage())
 
 	knock = knock.move_toward(Vector2.ZERO, 900.0 * dt)
 	body.position = wpos
@@ -160,16 +154,23 @@ func _set_state(s: String, t: float) -> void:
 	state_t = t
 
 
-func _take_hit(away: Vector2) -> void:
-	hp -= 1
+func contact_damage() -> int:
+	if kind == "charger" and state == "charge":
+		return 18
+	return 10
+
+
+## Golpe de Dawn (lo llama Dawn según la forma del ataque de su arma).
+func take_hit(dmg: float, away: Vector2, knock_force: float) -> void:
+	hp -= dmg
 	hit_flash = 0.12
-	knock = away * 240.0
+	knock = away * knock_force
 	Game.shake = maxf(Game.shake, 3.0)
 	Game.burst(wpos, 14, 6, Pal.CYAN, 90)
 	Game.sfx.hit()
 	if kind == "charger" and state == "telegraph":
 		_set_state("recover", 0.5)  # pegarle mientras avisa lo interrumpe
-	if hp <= 0:
+	if hp <= 0.0:
 		dying = true
 		vel = Vector2.ZERO
 		body.queue_free()

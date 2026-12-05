@@ -1,20 +1,23 @@
 extends Node2D
-## THE OTHERSIDE — primera run (placeholder jugable).
-## Dawn cruza el espejo y entra a un cuarto del Reino: 3 olas de enemigos.
-## Si limpia la última, aparece el espejo de regreso. Si cae, despierta en su cama.
+## THE OTHERSIDE — un cuarto de la run (placeholder jugable).
+## La run es una secuencia de cuartos (Game.ROOMS: 1-1, 1-2, 1-3). Cada cuarto
+## tiene sus olas; al limpiarlo aparecen dos puertas con recompensas distintas
+## y Dawn cruza la que quiere (la puerta también decide el bioma del siguiente).
+## En el último cuarto aparece el espejo de regreso. Si cae, despierta en su cama.
 
 const Block := preload("res://scripts/run/arena_block.gd")
 const Enemy := preload("res://scripts/run/enemy.gd")
 const Portal := preload("res://scripts/run/portal.gd")
+const Door := preload("res://scripts/run/reward_door.gd")
 
 const CAM_FOLLOW := 5.0
-## [tipo, cantidad] por ola.
-const WAVES := [
-	[["chaser", 3]],
-	[["charger", 2], ["chaser", 2]],
-	[["charger", 3], ["chaser", 3]],
+## Olas por cuarto (mismo orden que Game.ROOMS): [tipo, cantidad] por grupo.
+## Dificultad de prueba, sube por cuarto.
+const ROOM_WAVES := [
+	[[["chaser", 3]], [["charger", 2], ["chaser", 2]]],
+	[[["chaser", 4]], [["charger", 2], ["chaser", 3]]],
+	[[["charger", 2], ["chaser", 3]], [["charger", 3], ["chaser", 4]]],
 ]
-const WAVE_NAMES := ["OLA 1 / 3", "OLA 2 / 3", "OLA 3 / 3"]
 
 @onready var ysort: Node2D = $World/YSort
 @onready var physics: Node2D = $World/Physics
@@ -27,13 +30,17 @@ var wave := -1
 var between_t := 1.4   # pausa antes de cada ola
 var dead_t := 0.0
 var portal: Node2D
+var doors: Array = []
 var finished := false
+var waves: Array = []
 
 
 func _enter_tree() -> void:
 	Game.reset()
 	Game.in_run = true
 	Game.register_input()
+	Arena.apply_biome(Game.biome)
+	waves = ROOM_WAVES[mini(Game.run_room, ROOM_WAVES.size() - 1)]
 
 
 func _ready() -> void:
@@ -87,6 +94,7 @@ func _ready() -> void:
 	dawn.position = Iso.proj(dawn.wpos.x, dawn.wpos.y)
 	camera.position = Iso.proj(cam_w.x, cam_w.y)
 	sfx.set_mirror_proximity(0.45)  # el shimmer del espejo sigue sonando adentro
+	Game.say(Game.room_name(), 1.2)
 
 
 func enemies() -> Array:
@@ -102,7 +110,17 @@ func _physics_process(dt: float) -> void:
 		if dead_t > 1.3 and not Game.transitioning():
 			Game.deaths += 1
 			Game.spawn_at = "bed"
+			Game.run_hp = Game.run_max_hp
 			Game.transition(Game.HOUSE_SCENE, Color.BLACK)
+		return
+
+	if not doors.is_empty():
+		if finished:
+			return
+		for door in doors:
+			if door.ready_to_touch() and dawn.wpos.distance_to(door.wpos) < 20.0:
+				_take_door(door)
+				return
 		return
 
 	if portal != null:
@@ -125,25 +143,57 @@ func _physics_process(dt: float) -> void:
 	if between_t > 0.0:
 		return
 	wave += 1
-	if wave < WAVES.size():
+	if wave < waves.size():
 		_spawn_wave(wave)
 		between_t = 1.2
-	else:
+	elif Game.last_room():
 		portal = Portal.new()
 		portal.name = "Portal"
 		ysort.add_child(portal)
 		sfx.portal()
 		Game.say("EL ESPEJO", 2.0)
+	else:
+		_spawn_doors()
+
+
+## Dos puertas con recompensas de tipos distintos y biomas distintos al actual.
+func _spawn_doors() -> void:
+	var rewards := Rewards.roll(2)
+	var biomes := range(Arena.BIOMES.size())
+	biomes.erase(Game.biome)
+	biomes.shuffle()
+	for i in rewards.size():
+		var door := Door.new()
+		door.setup(Arena.DOORS[i], rewards[i], biomes[i % biomes.size()])
+		ysort.add_child(door)
+		doors.append(door)
+	sfx.doors()
+	Game.say("ELIGE", 1.6)
+
+
+func _take_door(door) -> void:
+	finished = true
+	Game.run_hp = dawn.hp
+	Rewards.apply(door.reward)
+	Game.biome = door.biome
+	Game.run_room += 1
+	sfx.reward()
+	Game.say(door.reward.text, 1.4)
+	Game.burst(door.wpos, 20, 24, door.reward.color, 140, 0.6)
+	for other in doors:
+		if other != door:
+			other.queue_free()
+	Game.transition(Game.RUN_SCENE, door.reward.color)
 
 
 func _spawn_wave(i: int) -> void:
-	Game.say(WAVE_NAMES[i])
+	Game.say("OLA %d / %d" % [i + 1, waves.size()])
 	sfx.spawn_cue()
 	var pts := Arena.spawn_points()
 	# lejos de Dawn primero
 	pts.sort_custom(func(a, b): return a.distance_to(dawn.wpos) > b.distance_to(dawn.wpos))
 	var n := 0
-	for group in WAVES[i]:
+	for group in waves[i]:
 		for k in group[1]:
 			var e := Enemy.new()
 			e.setup(group[0], pts[n % pts.size()])

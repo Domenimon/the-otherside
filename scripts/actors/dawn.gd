@@ -1,5 +1,6 @@
 extends IsoNode
-## Dawn (jugadora): movimiento 8 dir con aceleración/fricción, ataque con teddy, dash.
+## Dawn (jugadora): movimiento 8 dir con aceleración/fricción, dash, y los tres
+## ataques del arma equipada (ligero / heavy / special, ver Weapon).
 ## La lógica vive en coordenadas de mundo; la posición del nodo es la proyección.
 ## En la casa choca con el AABB del prototipo; en la run usa un CharacterBody2D
 ## (en coordenadas de mundo, invisible) que le asigna la escena de la run.
@@ -9,22 +10,23 @@ const BH := 8.0
 const MAX_SPEED := 150.0
 const ACCEL := 1400.0
 const FRICTION := 1000.0
-const ATTACK_T := 0.15
-const ATTACK_CD := 0.35
-const LUNGE := 8.0
 const DASH_T := 0.15
 const DASH_CD := 0.6
 const DASH_DIST := 140.0
-const MAX_HP := 3
 const INVULN := 1.0       # segundos de invulnerabilidad tras un golpe
 const HURT_KNOCK := 260.0
 
 var wpos := Vector2(320, 230)  # posición de mundo (pies)
 var vel := Vector2.ZERO
 var flip := 1.0
-var attack_t := 0.0
-var attack_cd := 0.0
+## Ataque en curso: "" (ninguno), "light", "heavy" o "special".
+var atk_kind := ""
+var atk_phase := ""        # "windup" (cargando) o "active" (puede conectar)
+var atk_t := 0.0           # tiempo restante de la fase
 var attack_dir := 0.0
+var cds := {"light": 0.0, "heavy": 0.0, "special": 0.0}
+var attack_counts := {"light": 0, "heavy": 0, "special": 0}
+const ACTIONS := {"light": "attack", "heavy": "heavy", "special": "special"}
 var dash_t := 0.0
 var dash_cd := 0.0
 var dash_dir := Vector2.ZERO
@@ -34,7 +36,8 @@ var step_timer := 0.0
 var idle_time := 0.0
 var bob_t := 0.0
 
-var hp := MAX_HP
+var max_hp := 75
+var hp := 75
 var invuln_t := 0.0
 var hurt_t := 0.0          # flash rojo tras recibir daño
 var dead := false
@@ -48,6 +51,9 @@ var scripted_aim = null
 
 func _ready() -> void:
 	Game.dawn = self
+	if Game.in_run:
+		max_hp = Game.run_max_hp
+		hp = clampi(Game.run_hp, 1, max_hp)
 	position = Iso.proj(wpos.x, wpos.y)
 
 
@@ -56,7 +62,8 @@ func speed() -> float:
 
 
 func _physics_process(dt: float) -> void:
-	attack_cd = maxf(0.0, attack_cd - dt)
+	for k in cds:
+		cds[k] = maxf(0.0, cds[k] - dt)
 	dash_cd = maxf(0.0, dash_cd - dt)
 	squash = maxf(0.0, squash - dt * 6.0)
 	invuln_t = maxf(0.0, invuln_t - dt)
@@ -84,6 +91,9 @@ func _physics_process(dt: float) -> void:
 		dash_cd = DASH_CD
 		dash_dir = dd
 		squash = 1.0
+		if atk_phase == "windup":
+			atk_kind = ""  # el dash cancela la carga
+			atk_phase = ""
 		Game.sfx.whoosh()
 
 	if dash_t > 0.0:
@@ -91,33 +101,36 @@ func _physics_process(dt: float) -> void:
 		vel = dash_dir * (DASH_DIST / DASH_T)
 		trail.append({"p": wpos, "flip": flip, "age": 0.0})
 	elif has_input:
+		var top := MAX_SPEED * speed_mult()
 		vel += dir * ACCEL * dt
-		if vel.length() > MAX_SPEED:
-			vel = vel.normalized() * MAX_SPEED
+		if vel.length() > top:
+			vel = vel.normalized() * top
 	else:
 		var sp := vel.length()
 		if sp > 0.0:
 			vel = vel / sp * maxf(0.0, sp - FRICTION * dt)
 
-	# ataque
-	if not locked and Input.is_action_pressed("attack") and attack_cd <= 0.0:
-		attack_t = ATTACK_T
-		attack_cd = ATTACK_CD
-		swing_id += 1
-		attack_dir = (mw - wpos).angle()
-		for i in 4:
-			var a := attack_dir + (randf() - 0.5) * 2.0
-			Game.spawn({
-				"p": wpos + Vector2.from_angle(a) * 24, "z": 10.0,
-				"v": Vector2.from_angle(a) * 60, "vz": 20.0,
-				"life": 0.25, "max": 0.25, "color": Pal.CYAN, "size": 2.0, "type": "spark",
-			})
-		Game.sfx.puff()
+	# ataques: uno a la vez; el special y el heavy tienen prioridad sobre el ligero
+	if not locked and atk_kind == "":
+		for kind in ["special", "heavy", "light"]:
+			if Input.is_action_pressed(ACTIONS[kind]) and cds[kind] <= 0.0:
+				_start_attack(kind, mw)
+				break
 	var lunge := Vector2.ZERO
-	if attack_t > 0.0:
-		attack_t -= dt
-		lunge = Vector2.from_angle(attack_dir) * (LUNGE / ATTACK_T)
-
+	if atk_kind != "":
+		var a := Game.weapon.attack(atk_kind)
+		atk_t -= dt
+		if atk_phase == "windup":
+			attack_dir = (mw - wpos).angle()  # se puede apuntar mientras carga
+			if atk_t <= 0.0:
+				_begin_active(a)
+		elif atk_phase == "active":
+			if a.active > 0.0:
+				lunge = Vector2.from_angle(attack_dir) * (a.lunge / a.active)
+			_apply_hits(a)
+			if atk_t <= 0.0:
+				atk_kind = ""
+				atk_phase = ""
 	if body != null:
 		body.position = wpos
 		body.velocity = vel + lunge
@@ -154,8 +167,80 @@ func is_dashing() -> bool:
 	return dash_t > 0.0
 
 
+func speed_mult() -> float:
+	var m: float = Game.run_mods.get("speed", 1.0) if Game.in_run else 1.0
+	if atk_kind != "":
+		m *= Game.weapon.attack(atk_kind).move
+	return m
+
+
+## Progreso 0..1 de la fase activa del ataque en curso.
+func atk_progress() -> float:
+	if atk_phase != "active":
+		return 0.0
+	var a := Game.weapon.attack(atk_kind)
+	return clampf(1.0 - atk_t / a.active, 0.0, 1.0)
+
+
+func _start_attack(kind: String, mw: Vector2) -> void:
+	var a := Game.weapon.attack(kind)
+	atk_kind = kind
+	attack_dir = (mw - wpos).angle()
+	cds[kind] = a.cooldown
+	attack_counts[kind] += 1
+	Game.stats[kind] = Game.stats.get(kind, 0) + 1
+	if a.windup > 0.0:
+		atk_phase = "windup"
+		atk_t = a.windup
+		Game.sfx.charge(kind)
+	else:
+		_begin_active(a)
+
+
+func _begin_active(a: Dictionary) -> void:
+	atk_phase = "active"
+	atk_t = a.active
+	swing_id += 1
+	var col: Color = a.color
+	if a.shape == "ring":
+		Game.burst(wpos, 12, 18, col, 160, 0.45)
+		Game.shake = maxf(Game.shake, 4.0)
+		Game.sfx.special()
+		return
+	for i in (4 if atk_kind == "light" else 9):
+		var ang := attack_dir + (randf() - 0.5) * 2.0
+		Game.spawn({
+			"p": wpos + Vector2.from_angle(ang) * a.range * 0.8, "z": 10.0,
+			"v": Vector2.from_angle(ang) * 60, "vz": 20.0,
+			"life": 0.25, "max": 0.25, "color": col, "size": 2.0, "type": "spark",
+		})
+	if atk_kind == "heavy":
+		Game.sfx.heavy()
+	else:
+		Game.sfx.puff()
+
+
+## Un enemigo recibe como máximo un golpe por swing (swing_id).
+func _apply_hits(a: Dictionary) -> void:
+	var dmg: float = a.damage * (Game.run_mods.get("damage", 1.0) if Game.in_run else 1.0)
+	for e in get_tree().get_nodes_in_group("enemies"):
+		if not e.active() or e.last_swing == swing_id:
+			continue
+		var off: Vector2 = e.wpos - wpos
+		var hit := false
+		if a.shape == "ring":
+			hit = off.length() < a.range * atk_progress() + e.radius
+		else:
+			hit = off.length() < a.range + e.radius \
+				and absf(angle_difference(attack_dir, off.angle())) < a.arc
+		if hit:
+			e.last_swing = swing_id
+			e.take_hit(dmg, off.normalized() if off.length() > 0.01 else Vector2.RIGHT, a.knock)
+			Game.shake = maxf(Game.shake, a.shake)
+
+
 ## Golpe recibido. Devuelve true si entró (el dash y la invulnerabilidad lo esquivan).
-func hurt(from: Vector2, dmg := 1) -> bool:
+func hurt(from: Vector2, dmg := 10) -> bool:
 	if dead or invuln_t > 0.0 or dash_t > 0.0:
 		return false
 	hp -= dmg
@@ -229,11 +314,21 @@ func _draw() -> void:
 
 	# teddy bear (el primer regalo, la primera arma) — en espacio de pantalla
 	var t: Vector2
-	if attack_t > 0.0:
-		var prog := 1.0 - attack_t / ATTACK_T
+	if atk_kind == "special":
+		# el osito en alto: la onda sale de él
+		t = origin + Vector2(0, -46 - bob)
+		draw_circle(t + Vector2(0, -3), 9.0, Iso.alpha(Pal.GOLD, 0.25 + 0.2 * sin(Game.time * 30.0)))
+	elif atk_kind == "heavy" and atk_phase == "windup":
+		# carga: el osito atrás y arriba, brillando magenta
+		var k: float = 1.0 - atk_t / Game.weapon.attack("heavy").windup
+		t = origin + Vector2(-flip * (10 + 4 * k), -20 - 8 * k)
+		draw_circle(t + Vector2(0, -3), 5.0 + 6.0 * k, Iso.alpha(Pal.MAGENTA, 0.2 + 0.35 * k))
+	elif atk_phase == "active":
+		var prog := atk_progress()
+		var reach := 16.0 if atk_kind == "light" else 21.0
 		var a0 := atan2((sin(attack_dir) + cos(attack_dir)) / 2.0, cos(attack_dir) - sin(attack_dir))
 		var a := a0 - (PI / 3.0) * flip + (TAU / 3.0) * prog * flip
-		t = origin + Vector2(cos(a) * 16, -12 + sin(a) * 9)
+		t = origin + Vector2(cos(a) * reach, -12 + sin(a) * reach * 0.56)
 	else:
 		t = origin + Vector2(flip * 11, -11 - bob)
 	draw_rect(Rect2(t.x - 3, t.y - 4, 6, 8), Pal.TEDDY)

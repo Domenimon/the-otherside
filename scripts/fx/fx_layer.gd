@@ -31,18 +31,39 @@ func _draw() -> void:
 
 func _draw_attack_arc() -> void:
 	var d := Game.dawn
-	if d == null or d.attack_t <= 0.0:
+	if d == null or d.atk_kind == "":
 		return
-	var prog: float = 1.0 - d.attack_t / d.ATTACK_T
+	var a: Dictionary = Game.weapon.attack(d.atk_kind)
+	var col: Color = a.color
+	if d.atk_phase == "windup":
+		if a.shape == "arc":
+			# aviso para la jugadora: dónde va a caer el heavy
+			var k: float = 1.0 - d.atk_t / a.windup
+			_arc(d, a.range, a.arc, Iso.alpha(col, 0.12 + 0.25 * k), 2.0)
+		return
+	var prog: float = d.atk_progress()
 	var alpha := 1.0 - prog
-	var radius := 20.0 + prog * 8.0
-	# arco de 120° en el plano del piso, proyectado a iso
+	if a.shape == "ring":
+		var rad: float = a.range * prog
+		var pts := PackedVector2Array()
+		for i in 41:
+			var ang := TAU * i / 40.0
+			pts.append(P(d.wpos.x + cos(ang) * rad, d.wpos.y + sin(ang) * rad, 2))
+		draw_polyline(pts, Iso.alpha(col, alpha * 0.8), 6.0)
+		draw_polyline(pts, Iso.alpha(Pal.WHITE, alpha * 0.7), 2.0)
+		return
+	var radius: float = a.range * (0.66 + prog * 0.27)
+	var w := 8.0 if d.atk_kind == "light" else 12.0
+	_arc(d, radius, a.arc, Iso.alpha(col, alpha * 0.85), w)
+	_arc(d, radius, a.arc, Iso.alpha(Pal.WHITE, alpha * 0.8), w * 0.3)
+
+
+## Abanico de medio ángulo `half` en el plano del piso, proyectado a iso.
+func _arc(d, radius: float, half: float, col: Color, w: float) -> void:
 	var pts := PackedVector2Array()
 	for i in 17:
-		var a: float = d.attack_dir - PI / 3.0 + (TAU / 3.0) * (i / 16.0)
-		pts.append(P(d.wpos.x + cos(a) * radius, d.wpos.y + sin(a) * radius, 8))
-	var outer := Iso.alpha(Pal.CYAN, alpha * 0.85)
-	draw_polyline(pts, outer, 8.0)
-	draw_circle(pts[0], 4.0, outer)
-	draw_circle(pts[pts.size() - 1], 4.0, outer)
-	draw_polyline(pts, Iso.alpha(Pal.WHITE, alpha * 0.8), 2.5)
+		var ang: float = d.attack_dir - half + 2.0 * half * (i / 16.0)
+		pts.append(P(d.wpos.x + cos(ang) * radius, d.wpos.y + sin(ang) * radius, 8))
+	draw_polyline(pts, col, w)
+	draw_circle(pts[0], w * 0.5, col)
+	draw_circle(pts[pts.size() - 1], w * 0.5, col)

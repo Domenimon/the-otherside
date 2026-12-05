@@ -2,8 +2,9 @@ extends Node
 ## Recorrido automático para verificar el juego sin intervención:
 ##   Godot --path . -- --autotest [--shots=/ruta/carpeta] [--fast]
 ## Vive en /root para sobrevivir a los cambios de escena. Recorre la casa,
-## cruza el espejo, pelea la run con un bot, vuelve por el portal, hace una
-## segunda run dejándose caer y verifica que Dawn despierte en su cama.
+## cruza el espejo, pelea los 3 cuartos de la run con un bot (ligero, heavy y
+## special), elige una puerta de recompensa en cada cuarto, vuelve por el
+## portal, hace una segunda run dejándose caer y verifica que despierte en su cama.
 ## Imprime el log y "RESULT PASS/FAIL".
 
 var dir := ""
@@ -12,8 +13,11 @@ var fails: PackedStringArray = []
 var bot := false
 var hold := false
 var shot_telegraph := false
-var min_hp := 99
-var last_hp := 3
+var min_hp := 999
+var last_hp := 999
+var door_pick := 0
+var shot_heavy := false
+var shot_special := false
 
 
 func _ready() -> void:
@@ -52,31 +56,58 @@ func _plan() -> void:
 	if not await _until(func(): return scene_name() == "Run", 6.0, "cruzar a la run"):
 		return _finish()
 
-	# --- run 1: el bot pelea ---
+	# --- run 1: el bot pelea 3 cuartos ---
 	await _secs(0.4)
 	await _shot("04-run-entrada")
+	_check(Game.dawn.max_hp == 75 and Game.dawn.hp == 75, "Dawn arranca con 75/75 HP")
+	_check(Game.room_name() == "1-1", "primer cuarto es 1-1")
 	await _secs(1.6)
 	await _shot("05-ola-1")
 	bot = true
-	if not await _until(func(): return _dawn_dead() or _wave() >= 2, 90.0, "llegar a la ola 3"):
-		return _finish()
-	await _secs(1.3)
-	await _shot("07-ola-3")
-	if not await _until(func(): return _dawn_dead() or _portal() != null, 120.0, "limpiar las 3 olas"):
-		return _finish()
-	if _dawn_dead():
-		_check(false, "el bot murió en la run 1 (min_hp=%d)" % min_hp)
-		return _finish()
+	for room in Game.ROOMS.size():
+		if not await _until(func(): return _dawn_dead() or _doors().size() > 0 or _portal() != null,
+				150.0, "limpiar el cuarto " + Game.room_name()):
+			return _finish()
+		if _dawn_dead():
+			_check(false, "el bot murió en %s (min_hp=%d)" % [Game.room_name(), min_hp])
+			return _finish()
+		if room == Game.ROOMS.size() - 1:
+			_check(_doors().is_empty() and _portal() != null, "el último cuarto termina en el espejo")
+			break
+		_check(_doors().size() == 2, "aparecen 2 puertas en " + Game.room_name())
+		var ds := _doors()
+		_check(ds[0].reward.type != ds[1].reward.type, "las 2 recompensas son de tipos distintos (%s / %s)" % [ds[0].reward.type, ds[1].reward.type])
+		hold = true
+		await _secs(1.2)
+		await _shot("%02d-puertas-%s" % [8 + room * 2, Game.room_name()])
+		hold = false
+		door_pick = room % 2
+		var chosen = ds[door_pick].reward
+		var chosen_biome: int = ds[door_pick].biome
+		var hp_before: int = Game.dawn.hp
+		var prev_id := scene().get_instance_id()
+		var rewards_before := Game.run_rewards.size()
+		if not await _until(func(): return scene() != null and scene().get_instance_id() != prev_id and scene_name() == "Run", 15.0, "cruzar la puerta"):
+			return _finish()
+		await _secs(0.5)
+		_check(Game.run_rewards.size() == rewards_before + 1, "recompensa aplicada: " + chosen.text)
+		_check(Game.biome == chosen_biome, "el bioma cambia al de la puerta (%s)" % Arena.BIOMES[Game.biome].name)
+		var extra_hp: int = chosen.data.get("max_hp", 0) if chosen.has("data") else 0
+		_check(Game.dawn.hp == hp_before + extra_hp, "la vida se conserva entre cuartos (%d)" % Game.dawn.hp)
+		await _shot("%02d-cuarto-%s" % [9 + room * 2, Game.room_name()])
+	log_lines.append("  recompensas: %s · moneda=%d meta=%d mods=%s" % [Game.run_rewards, Game.run_currency, Game.meta_currency, Game.run_mods])
+	_check(Game.stats.get("heavy", 0) > 0, "el bot usó el heavy (%d)" % Game.stats.get("heavy", 0))
+	_check(Game.stats.get("special", 0) > 0, "el bot usó el special (%d)" % Game.stats.get("special", 0))
 	hold = true  # que el bot espere frente al espejo para la captura
 	await _secs(1.0)
-	await _shot("08-portal")
+	await _shot("14-portal")
 	hold = false
 	if not await _until(func(): return scene_name() == "Main", 15.0, "volver por el portal"):
 		return _finish()
 	bot = false
 	Game.dawn.scripted_input = null
 	await _secs(0.8)
-	await _shot("09-vuelta-espejo")
+	await _shot("15-vuelta-espejo")
 	_check(Game.dawn.wpos.distance_to(Vector2(850, 318)) < 4.0, "aparece frente al espejo al volver")
 	_check(Game.clears == 1, "clears == 1")
 
@@ -85,14 +116,16 @@ func _plan() -> void:
 	_goto(Vector2(870, 318))
 	if not await _until(func(): return scene_name() == "Run", 6.0, "cruzar a la run 2"):
 		return _finish()
+	await _secs(0.3)
+	_check(Game.room_name() == "1-1" and Game.dawn.hp == 75 and Game.biome == 0, "la run 2 se reinicia (1-1, 75 HP, bioma 0)")
 	if not await _until(func(): return _dawn_dead(), 60.0, "caer en la run 2"):
 		return _finish()
 	await _secs(0.4)
-	await _shot("10-cae")
+	await _shot("16-cae")
 	if not await _until(func(): return scene_name() == "Main", 8.0, "volver a casa tras caer"):
 		return _finish()
 	await _secs(0.9)
-	await _shot("11-despierta-cama")
+	await _shot("17-despierta-cama")
 	_check(Game.dawn.wpos.distance_to(Vector2(165, 92)) < 4.0, "despierta junto a su cama")
 	_check(Game.deaths == 1, "deaths == 1")
 	_check(Game.runs == 2, "runs == 2")
@@ -104,12 +137,12 @@ func _physics_process(_dt: float) -> void:
 	if d == null or not is_instance_valid(d):
 		return
 	if bot and scene_name() == "Run":
-		if d.hp < last_hp:
+		if d.hp < last_hp and last_hp <= d.max_hp:
 			var why := ""
 			for e in scene().enemies():
 				if e.active() and e.wpos.distance_to(d.wpos) < 24.0:
 					why += "%s/%s " % [e.kind, e.state if e.kind == "charger" else "-"]
-			log_lines.append("  golpe a Dawn hp=%d ola=%d por: %s" % [d.hp, scene().wave + 1, why])
+			log_lines.append("  golpe a Dawn hp=%d %s ola=%d por: %s" % [d.hp, Game.room_name(), scene().wave + 1, why])
 		last_hp = d.hp
 		min_hp = mini(min_hp, d.hp)
 	if bot and scene_name() == "Run" and not d.dead:
@@ -120,7 +153,14 @@ func _physics_process(_dt: float) -> void:
 ## y amontonamientos con el dash; al final camina al espejo.
 func _bot(d) -> void:
 	Input.action_release("dash")
+	Input.action_release("heavy")
+	Input.action_release("special")
 	var run := scene()
+	if not run.doors.is_empty():
+		Input.action_release("attack")
+		var door = run.doors[door_pick]
+		_walk_to(d, door.wpos + Vector2(40, 40) if hold else door.wpos)
+		return
 	if run.portal != null:
 		Input.action_release("attack")
 		if hold:
@@ -161,6 +201,31 @@ func _bot(d) -> void:
 		_walk_to(d, Arena.C)
 		return
 	d.scripted_aim = target.wpos
+	if d.atk_kind == "heavy" and not shot_heavy and dir != "":
+		shot_heavy = true
+		_shot("06b-heavy")
+	if d.atk_kind == "special" and d.atk_phase == "active" and not shot_special and dir != "":
+		shot_special = true
+		_shot("06c-special")
+	# special: cuando hay 2+ enemigos cerca
+	var close := 0
+	for e in run.enemies():
+		if e.active() and e.wpos.distance_to(d.wpos) < 60.0:
+			close += 1
+	if close >= 2 and d.cds["special"] <= 0.0 and d.atk_kind == "":
+		Input.action_press("special")
+		d.scripted_input = Vector2.ZERO
+		return
+	# heavy: al rombo aturdido o al ovillo que tiene cerca
+	if best < 44.0 and best > 24.0 and close <= 1 and d.cds["heavy"] <= 0.0 and d.atk_kind == "" \
+			and (target.kind == "chaser" or target.state == "recover"):
+		Input.action_press("heavy")
+		d.scripted_input = Vector2.ZERO
+		return
+	if d.atk_phase == "windup":
+		# mientras carga se mueve lento: que retroceda del enemigo
+		_steer(d, (d.wpos - target.wpos).normalized())
+		return
 	# otro enemigo encima que no es el objetivo: alejarse de él
 	for e in run.enemies():
 		if e != target and e.active() and e.state != "recover" and e.wpos.distance_to(d.wpos) < 30.0:
@@ -197,6 +262,10 @@ func _steer(d, w: Vector2) -> void:
 
 func _wave() -> int:
 	return scene().wave if scene_name() == "Run" else -1
+
+
+func _doors() -> Array:
+	return scene().doors if scene_name() == "Run" else []
 
 
 func _portal():
@@ -254,6 +323,8 @@ func _shot(name: String) -> void:
 func _finish() -> void:
 	Input.action_release("attack")
 	Input.action_release("dash")
+	Input.action_release("heavy")
+	Input.action_release("special")
 	log_lines.append("stats runs=%d clears=%d deaths=%d min_hp_run1=%d" % [Game.runs, Game.clears, Game.deaths, min_hp])
 	for l in log_lines:
 		print("[autotest] ", l)

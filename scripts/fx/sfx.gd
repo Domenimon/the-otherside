@@ -91,6 +91,30 @@ func portal() -> void:
 	_tone(659.0, 659.0, 0.6, 0.025, "sine", 0.12)
 	_tone(784.0, 784.0, 0.9, 0.025, "sine", 0.24)
 
+func charge(kind: String) -> void:  # carga del heavy / special
+	if kind == "special":
+		_tone(392.0, 784.0, 0.14, 0.03, "triangle")
+	else:
+		_tone(180.0, 360.0, 0.3, 0.035, "triangle")
+
+func heavy() -> void:
+	_noise(0.18, "lowpass", 700.0, 250.0, 0.1)
+	_tone(160.0, 70.0, 0.2, 0.06, "triangle")
+
+func special() -> void:
+	_noise(0.35, "bandpass", 1800.0, 400.0, 0.06)
+	_tone(523.0, 262.0, 0.4, 0.04, "sine")
+	_tone(784.0, 392.0, 0.4, 0.025, "sine", 0.05)
+
+func doors() -> void:  # aparecen las dos puertas
+	_tone(440.0, 440.0, 0.5, 0.025, "sine")
+	_tone(554.0, 554.0, 0.6, 0.02, "sine", 0.15)
+
+func reward() -> void:  # Dawn cruza una puerta
+	_tone(659.0, 659.0, 0.25, 0.03, "triangle")
+	_tone(880.0, 880.0, 0.25, 0.025, "triangle", 0.1)
+	_tone(1175.0, 1175.0, 0.5, 0.02, "triangle", 0.2)
+
 
 func _noise(dur: float, ftype: String, f0: float, f1: float, vol: float) -> void:
 	_voices.append({"kind": "noise", "t": 0.0, "dur": dur, "f0": f0, "f1": f1, "vol": vol,

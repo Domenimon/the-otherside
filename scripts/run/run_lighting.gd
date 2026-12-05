@@ -36,9 +36,11 @@ func _light(at: Vector2, radius: float, col: Color) -> void:
 func _draw_lights() -> void:
 	var pulse := 0.5 + 0.5 * sin(Game.time * 1.4)
 	var c := Arena.C
-	_light(Iso.proj(c.x, c.y, 4), 170, Iso.alpha(Pal.CYAN, 0.06 + 0.03 * pulse))
+	_light(Iso.proj(c.x, c.y, 4), 170, Iso.alpha(Arena.THREAD, 0.06 + 0.03 * pulse))
 	for p in Arena.PILLARS:
-		_light(Iso.proj(p.x, p.y, Arena.PILLAR_Z + 4), 46, Iso.alpha(Pal.CYAN, 0.10 + 0.05 * pulse))
+		_light(Iso.proj(p.x, p.y, Arena.PILLAR_Z + 4), 46, Iso.alpha(Arena.THREAD, 0.10 + 0.05 * pulse))
 	var portal = get_parent().get_node_or_null("YSort/Portal")
 	if portal != null:
 		_light(Iso.proj(c.x, c.y, 24), 110 * portal.grow, Iso.alpha(Pal.CYAN, 0.22 + 0.1 * pulse))
+	for door in get_tree().get_nodes_in_group("doors"):
+		_light(Iso.proj(door.wpos.x, door.wpos.y, 26), 70 * door.grow, Iso.alpha(door.reward.color, 0.2 + 0.08 * pulse))
