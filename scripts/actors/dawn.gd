@@ -1,6 +1,8 @@
 extends IsoNode
 ## Dawn (jugadora): movimiento 8 dir con aceleración/fricción, ataque con teddy, dash.
 ## La lógica vive en coordenadas de mundo; la posición del nodo es la proyección.
+## En la casa choca con el AABB del prototipo; en la run usa un CharacterBody2D
+## (en coordenadas de mundo, invisible) que le asigna la escena de la run.
 
 const BW := 14.0
 const BH := 8.0
@@ -13,6 +15,9 @@ const LUNGE := 8.0
 const DASH_T := 0.15
 const DASH_CD := 0.6
 const DASH_DIST := 140.0
+const MAX_HP := 3
+const INVULN := 1.0       # segundos de invulnerabilidad tras un golpe
+const HURT_KNOCK := 260.0
 
 var wpos := Vector2(320, 230)  # posición de mundo (pies)
 var vel := Vector2.ZERO
@@ -29,8 +34,16 @@ var step_timer := 0.0
 var idle_time := 0.0
 var bob_t := 0.0
 
-## Para pruebas automatizadas: si no es null, reemplaza el input del teclado.
+var hp := MAX_HP
+var invuln_t := 0.0
+var hurt_t := 0.0          # flash rojo tras recibir daño
+var dead := false
+var swing_id := 0          # cada swing tiene id: un enemigo recibe un solo golpe por swing
+var body: CharacterBody2D  # solo en la run
+
+## Para pruebas automatizadas: si no es null, reemplaza el input del teclado / la mira.
 var scripted_input = null
+var scripted_aim = null
 
 
 func _ready() -> void:
@@ -46,19 +59,24 @@ func _physics_process(dt: float) -> void:
 	attack_cd = maxf(0.0, attack_cd - dt)
 	dash_cd = maxf(0.0, dash_cd - dt)
 	squash = maxf(0.0, squash - dt * 6.0)
-	var mw := Game.mouse_world
+	invuln_t = maxf(0.0, invuln_t - dt)
+	hurt_t = maxf(0.0, hurt_t - dt)
+	var mw: Vector2 = Game.mouse_world if scripted_aim == null else scripted_aim
+	var locked := dead or Game.transitioning()
 
 	# input en pantalla -> mundo
 	var s := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if scripted_input != null:
 		s = scripted_input
+	if locked:
+		s = Vector2.ZERO
 	var sx := signf(s.x)
 	var sy := signf(s.y)
 	var has_input := sx != 0.0 or sy != 0.0
 	var dir := Iso.screen_dir_to_world(sx, sy)
 
 	# dash
-	if Input.is_action_pressed("dash") and dash_cd <= 0.0 and dash_t <= 0.0:
+	if not locked and Input.is_action_pressed("dash") and dash_cd <= 0.0 and dash_t <= 0.0:
 		var dd := dir
 		if not has_input:
 			dd = Vector2.from_angle((mw - wpos).angle())
@@ -82,9 +100,10 @@ func _physics_process(dt: float) -> void:
 			vel = vel / sp * maxf(0.0, sp - FRICTION * dt)
 
 	# ataque
-	if Input.is_action_pressed("attack") and attack_cd <= 0.0:
+	if not locked and Input.is_action_pressed("attack") and attack_cd <= 0.0:
 		attack_t = ATTACK_T
 		attack_cd = ATTACK_CD
+		swing_id += 1
 		attack_dir = (mw - wpos).angle()
 		for i in 4:
 			var a := attack_dir + (randf() - 0.5) * 2.0
@@ -99,9 +118,15 @@ func _physics_process(dt: float) -> void:
 		attack_t -= dt
 		lunge = Vector2.from_angle(attack_dir) * (LUNGE / ATTACK_T)
 
-	var p := HouseData.move_axis(wpos.x, wpos.y, (vel.x + lunge.x) * dt, 0, BW, BH)
-	p = HouseData.move_axis(p.x, p.y, 0, (vel.y + lunge.y) * dt, BW, BH)
-	wpos = Vector2(clampf(p.x, 20, 940), clampf(p.y, 20, 530))
+	if body != null:
+		body.position = wpos
+		body.velocity = vel + lunge
+		body.move_and_slide()
+		wpos = body.position
+	else:
+		var p := HouseData.move_axis(wpos.x, wpos.y, (vel.x + lunge.x) * dt, 0, BW, BH)
+		p = HouseData.move_axis(p.x, p.y, 0, (vel.y + lunge.y) * dt, BW, BH)
+		wpos = Vector2(clampf(p.x, 20, 940), clampf(p.y, 20, 530))
 
 	# facing en pantalla (flip horizontal hacia el cursor)
 	flip = -1.0 if (mw.x - mw.y) < (wpos.x - wpos.y) else 1.0
@@ -125,7 +150,46 @@ func _physics_process(dt: float) -> void:
 	queue_redraw()
 
 
+func is_dashing() -> bool:
+	return dash_t > 0.0
+
+
+## Golpe recibido. Devuelve true si entró (el dash y la invulnerabilidad lo esquivan).
+func hurt(from: Vector2, dmg := 1) -> bool:
+	if dead or invuln_t > 0.0 or dash_t > 0.0:
+		return false
+	hp -= dmg
+	invuln_t = INVULN
+	hurt_t = 0.18
+	var away := (wpos - from)
+	vel = (away.normalized() if away.length() > 0.01 else Vector2.RIGHT) * HURT_KNOCK
+	squash = 1.0
+	Game.shake = maxf(Game.shake, 6.0)
+	Game.burst(wpos, 14, 10, Pal.WHITE, 110)
+	if hp <= 0:
+		hp = 0
+		dead = true
+		vel = Vector2.ZERO
+		Game.sfx.die()
+	else:
+		Game.sfx.hurt()
+	return true
+
+
 func _draw() -> void:
+	if dead:
+		# Dawn se encoge y se apaga (sin violencia gráfica): solo se hace un ovillo
+		shadow(8)
+		ellipse(Vector2(0, -6), 11, 7, Pal.PONCHO)
+		draw_circle(Vector2(-4, -11), 5.5, Pal.SKIN)
+		draw_circle(Vector2(-8, -11), 2.6, Pal.WHITE)
+		draw_circle(Vector2(-1, -12), 2.6, Pal.WHITE)
+		return
+	# parpadeo mientras es invulnerable
+	if invuln_t > 0.0 and fmod(invuln_t, 0.14) < 0.05:
+		return
+	modulate = Color(1.6, 0.7, 0.7) if hurt_t > 0.0 else Color.WHITE
+
 	var bob := sin(bob_t * 2.4) * 1.2 if vel.length() > 30.0 else 0.0
 	var origin := Vector2(0, bob * 0.3)
 	shadow(10)

@@ -62,6 +62,35 @@ func heart() -> void:
 	_tone(660.0, 660.0, 0.12, 0.03, "triangle")
 	_tone(990.0, 990.0, 0.16, 0.025, "triangle", 0.11)
 
+# --- run ---
+func hit() -> void:  # el teddy conecta
+	_noise(0.07, "bandpass", 900.0, 400.0, 0.08)
+	_tone(220.0, 110.0, 0.09, 0.05, "triangle")
+
+func enemy_die() -> void:  # el enemigo se deshace en hilos
+	_noise(0.25, "bandpass", 2400.0, 600.0, 0.05)
+	_tone(523.0, 1046.0, 0.25, 0.025, "sine")
+
+func telegraph() -> void:  # el rombo avisa antes de embestir
+	_tone(330.0, 660.0, 0.45, 0.02, "triangle")
+
+func spawn_cue() -> void:
+	_tone(392.0, 392.0, 0.3, 0.015, "sine")
+	_tone(587.0, 587.0, 0.35, 0.012, "sine", 0.08)
+
+func hurt() -> void:
+	_noise(0.12, "lowpass", 500.0, 200.0, 0.09)
+	_tone(300.0, 180.0, 0.18, 0.05, "triangle")
+
+func die() -> void:
+	_tone(440.0, 110.0, 1.2, 0.05, "sine")
+	_tone(660.0, 165.0, 1.2, 0.03, "sine", 0.1)
+
+func portal() -> void:
+	_tone(523.0, 523.0, 0.6, 0.03, "sine")
+	_tone(659.0, 659.0, 0.6, 0.025, "sine", 0.12)
+	_tone(784.0, 784.0, 0.9, 0.025, "sine", 0.24)
+
 
 func _noise(dur: float, ftype: String, f0: float, f1: float, vol: float) -> void:
 	_voices.append({"kind": "noise", "t": 0.0, "dur": dur, "f0": f0, "f1": f1, "vol": vol,

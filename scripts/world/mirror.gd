@@ -1,6 +1,6 @@
 extends IsoNode
 ## El espejo de cuerpo entero: billboard vertical con glow cian pulsante.
-## La única luz fría de la casa. Tocarlo = flash blanco, nada más (por ahora).
+## La única luz fría de la casa. Tocarlo = flash blanco y Dawn cruza a The Otherside.
 
 const MW := 22.0
 const MH := 56.0
